@@ -1,467 +1,346 @@
 /* ============================================
-   FULCO DOCERIA — App root
+   FULCO DOCERIA — Shared components
    ============================================ */
 
-const STORAGE_KEYS = {
-  shop: "naju_shop_v1",
-  images: "naju_images_v1",
-  products: "naju_products_v1",
-};
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
 
-const loadJSON = (key, fallback) => {
-  try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return fallback;
-    const parsed = JSON.parse(raw);
-    return { ...fallback, ...parsed };
-  } catch {
-    return fallback;
-  }
-};
-
-function App() {
-  const [products, setProducts] = useState(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEYS.products);
-      if (raw) {
-        const arr = JSON.parse(raw);
-        if (Array.isArray(arr) && arr.length > 0) return arr;
-      }
-    } catch {}
-    return INITIAL_PRODUCTS;
-  });
-  const [shop, setShop] = useState(() => loadJSON(STORAGE_KEYS.shop, SHOP));
-  const [images, setImages] = useState(() => loadJSON(STORAGE_KEYS.images, HERO_IMAGES));
-
-  const [cartItems, setCartItems] = useState([]);
-  const [view, setView] = useState("home");
-  const [cartOpen, setCartOpen] = useState(false);
-  const [isAdmin, setIsAdmin] = useState(false);
-  const brandTaps = useRef({ count: 0, timer: null });
-  const brandHold = useRef({ timer: null });
-
-  useReveal();
-
-  // Persist to localStorage
-  useEffect(() => {
-    try { localStorage.setItem(STORAGE_KEYS.shop, JSON.stringify(shop)); } catch {}
-  }, [shop]);
-  useEffect(() => {
-    try { localStorage.setItem(STORAGE_KEYS.images, JSON.stringify(images)); } catch {}
-  }, [images]);
-  useEffect(() => {
-    try { localStorage.setItem(STORAGE_KEYS.products, JSON.stringify(products)); } catch {}
-  }, [products]);
-
-  // Hidden admin access:
-  useEffect(() => {
-    const checkHash = () => {
-      const h = window.location.hash.toLowerCase();
-      if (h === "#admin" || h === "#naju-admin") {
-        setIsAdmin(true);
-        setView("admin");
-        setCartOpen(false);
-      }
-    };
-    checkHash();
-    window.addEventListener("hashchange", checkHash);
-
-    const onKey = (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === "A" || e.key === "a")) {
-        e.preventDefault();
-        setIsAdmin(true);
-        setView("admin");
-        setCartOpen(false);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-
-    return () => {
-      window.removeEventListener("hashchange", checkHash);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, []);
-
-  const onBrandTap = () => {
-    if (isAdmin) return;
-    brandTaps.current.count += 1;
-    clearTimeout(brandTaps.current.timer);
-    brandTaps.current.timer = setTimeout(() => {
-      brandTaps.current.count = 0;
-    }, 2000);
-    const el = document.querySelector('.brand-mark');
-    if (el) {
-      el.classList.remove('is-tapping');
-      void el.offsetWidth;
-      el.classList.add('is-tapping');
-    }
-    if (brandTaps.current.count >= 5) {
-      brandTaps.current.count = 0;
-      setIsAdmin(true);
-      setView("admin");
-      setCartOpen(false);
-      toast("Modo admin ativado");
-    } else if (brandTaps.current.count === 1 && view !== "home") {
-      goHome();
-    }
-  };
-
-  const startBrandHold = () => {
-    if (isAdmin) return;
-    clearTimeout(brandHold.current.timer);
-    brandHold.current.timer = setTimeout(() => {
-      setIsAdmin(true);
-      setView("admin");
-      setCartOpen(false);
-      toast("Modo admin ativado");
-      if (navigator.vibrate) navigator.vibrate(40);
-    }, 2000);
-  };
-  const cancelBrandHold = () => {
-    clearTimeout(brandHold.current.timer);
-  };
-
-  // --- Cart helpers ---
-  const cartHas = (id) => cartItems.some((it) => it.id === id);
-  const cartQty = (id) => cartItems.find((it) => it.id === id)?.qty || 0;
-
-  const addToCart = (product, delta = 1, absolute = false, evt = null) => {
-    if (evt && evt.currentTarget) {
-      const src = evt.currentTarget.closest('.pcard, .feat-card');
-      const imgEl = src ? src.querySelector('.pcard-img img, .feat-img img') : null;
-      if (imgEl) flyToCart(imgEl, imgEl.src);
-    }
-    setCartItems((items) => {
-      const existing = items.find((it) => it.id === product.id);
-      if (existing) {
-        const newQty = absolute ? existing.qty + delta : existing.qty + delta;
-        if (newQty <= 0) return items.filter((it) => it.id !== product.id);
-        return items.map((it) =>
-          it.id === product.id ? { ...it, qty: newQty } : it
-        );
-      }
-      const fresh = products.find((p) => p.id === product.id) || product;
-      const initialQty = Math.max(1, delta);
-      toast(`${fresh.name} adicionado`);
-      return [
-        ...items,
-        {
-          id: fresh.id,
-          name: fresh.name,
-          price: fresh.price,
-          image: fresh.image,
-          unit: fresh.unit,
-          qty: initialQty,
-        },
-      ];
-    });
-  };
-
-  const removeFromCart = (id) =>
-    setCartItems((items) => items.filter((it) => it.id !== id));
-
-  const setQty = (id, qty) => {
-    if (qty < 1) return removeFromCart(id);
-    setCartItems((items) =>
-      items.map((it) => (it.id === id ? { ...it, qty } : it))
-    );
-  };
-
-  const clearCart = () => setCartItems([]);
-
-  // Sync cart item names/images when admin edits product
-  useEffect(() => {
-    setCartItems((items) => {
-      let changed = false;
-      const next = items.map((it) => {
-        const p = products.find((x) => x.id === it.id);
-        if (!p) { changed = true; return null; }
-        if (p.name !== it.name || p.price !== it.price || p.image !== it.image || p.unit !== it.unit) {
-          changed = true;
-          return { ...it, name: p.name, price: p.price, image: p.image, unit: p.unit };
-        }
-        return it;
-      }).filter(Boolean);
-      return changed ? next : items;
-    });
-  }, [products]);
-
-  // --- CRUD ---
-  const addProduct = (data) => {
-    const id = `p${Date.now()}`;
-    setProducts((arr) => [{ ...data, id }, ...arr]);
-  };
-  const updateProduct = (id, data) =>
-    setProducts((arr) => arr.map((p) => (p.id === id ? { ...p, ...data, id } : p)));
-  const deleteProduct = (id) =>
-    setProducts((arr) => arr.filter((p) => p.id !== id));
-
-  const resetSite = () => {
-    setShop(SHOP);
-    setImages(HERO_IMAGES);
-    toast("Configurações restauradas");
-  };
-
-  const totalQty = cartItems.reduce((a, it) => a + it.qty, 0);
-
-  const exitAdmin = () => {
-    setIsAdmin(false);
-    setView("home");
-    if (window.location.hash) {
-      history.replaceState(null, "", window.location.pathname + window.location.search);
-    }
-  };
-
-  const goMenu = () => {
-    setView("menu");
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  };
-  const goHome = () => {
-    setView("home");
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  };
-
-  useEffect(() => {
-    window.scrollTo({ top: 0 });
-  }, [view]);
-
-  const igHref = shop.instagramUrl
-    || (shop.instagram ? `https://instagram.com/${shop.instagram.replace(/^@/, "")}` : "#");
-
+// ---------- Quantity selector ----------
+function Quantity({ value, onChange, min = 1, max = 99, size = "md", inverse = false }) {
+  const dec = () => onChange(Math.max(min, value - 1));
+  const inc = () => onChange(Math.min(max, value + 1));
   return (
-    <SiteContext.Provider value={{ shop, images }}>
-    <div className="app">
-      {/* TOPBAR */}
-      <header className="topbar">
-        <div className="container topbar-inner">
-          <div
-            className="brand"
-            onClick={isAdmin ? exitAdmin : onBrandTap}
-            onMouseDown={startBrandHold}
-            onMouseUp={cancelBrandHold}
-            onMouseLeave={cancelBrandHold}
-            onTouchStart={startBrandHold}
-            onTouchEnd={cancelBrandHold}
-            onTouchCancel={cancelBrandHold}
-            role="button"
-            tabIndex={0}
-            aria-label={shop.brand}
-          >
-            <div className="brand-mark">
-              <img src={shop.logo} alt={`${shop.brand} logo`} />
-            </div>
-            <div className="brand-text">
-              <div className="brand-name">{shop.brand}</div>
-              <div className="brand-sub">{isAdmin ? "Painel · Sair" : shop.brandSub}</div>
-            </div>
-          </div>
-
-          {!isAdmin && (
-            <nav className="desktop-nav">
-              <button
-                className={view === "home" ? "is-active" : ""}
-                onClick={goHome}
-              >
-                Início
-              </button>
-              <button
-                className={view === "menu" ? "is-active" : ""}
-                onClick={goMenu}
-              >
-                Cardápio
-              </button>
-              <a
-                href={`https://wa.me/${shop.phone}`}
-                target="_blank"
-                rel="noreferrer"
-                style={{ padding: "10px 18px", borderRadius: 999, fontSize: 14, fontWeight: 600, color: "var(--chocolate-700)", textDecoration: "none" }}
-              >
-                Contato
-              </a>
-            </nav>
-          )}
-
-          <div className="top-actions">
-            {!isAdmin && (
-              <button
-                className={`icon-btn ${cartOpen ? "is-active" : ""}`}
-                onClick={() => setCartOpen(true)}
-                aria-label={`Abrir carrinho (${totalQty})`}
-                data-cart-target
-              >
-                <Icon name="shopping-bag" size={20} />
-                {totalQty > 0 && <span className="cart-badge">{totalQty}</span>}
-              </button>
-            )}
-          </div>
-        </div>
-      </header>
-
-      {/* MAIN */}
-      <main style={{ flex: 1 }}>
-        {view === "home" && !isAdmin && (
-          <HomeView
-            products={products}
-            addToCart={addToCart}
-            goMenu={goMenu}
-            cartHas={cartHas}
-          />
-        )}
-        {view === "menu" && !isAdmin && (
-          <MenuView
-            products={products}
-            addToCart={addToCart}
-            removeFromCart={removeFromCart}
-            cartHas={cartHas}
-            cartQty={cartQty}
-          />
-        )}
-        {view === "admin" && isAdmin && (
-          <AdminView
-            products={products}
-            onAdd={addProduct}
-            onUpdate={updateProduct}
-            onDelete={deleteProduct}
-            exitAdmin={exitAdmin}
-            shop={shop}
-            images={images}
-            onShopChange={setShop}
-            onImagesChange={setImages}
-            onResetSite={resetSite}
-          />
-        )}
-      </main>
-
-      {/* FOOTER */}
-      {!isAdmin && (
-        <footer className="footer">
-          <div className="container">
-            <div className="footer-grid">
-              <div>
-                <h4>{shop.brand}</h4>
-                <p>
-                  Confeitaria artesanal especializada em doces gourmet por
-                  encomenda. Produção em pequenos lotes com ingredientes
-                  selecionados e muito carinho.
-                </p>
-                <div style={{ display: "flex", gap: 10, marginTop: 16 }}>
-                  <a
-                    href={`https://wa.me/${shop.phone}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="icon-btn"
-                    style={{ background: "rgba(232, 213, 164, 0.15)", color: "var(--gold-soft)" }}
-                    aria-label="WhatsApp"
-                  >
-                    <Icon name="whatsapp" size={18} />
-                  </a>
-                  <a
-                    href={igHref}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="icon-btn"
-                    style={{ background: "rgba(232, 213, 164, 0.15)", color: "var(--gold-soft)" }}
-                    aria-label="Instagram"
-                  >
-                    <Icon name="instagram" size={18} />
-                  </a>
-                </div>
-              </div>
-              <div>
-                <h4>Contato</h4>
-                <ul>
-                  <li><Icon name="phone" size={16} />{shop.phoneDisplay}</li>
-                  <li><Icon name="map-pin" size={16} />{shop.address}</li>
-                  <li><Icon name="instagram" size={16} />{shop.instagram}</li>
-                </ul>
-              </div>
-              <div>
-                <h4>Funcionamento</h4>
-                <ul>
-                  <li><Icon name="clock" size={16} />{shop.openHours}</li>
-                  <li><Icon name="shield-check" size={16} />Encomendas com 72h de antecedência</li>
-                  <li><Icon name="truck" size={16} />Entrega em São Paulo e região</li>
-                </ul>
-              </div>
-            </div>
-            <div className="footer-bottom">
-              <span>© 2026 {shop.brand} · Feito com cacau e carinho</span>
-              <span>Confeitaria artesanal · São Paulo</span>
-            </div>
-          </div>
-        </footer>
-      )}
-
-      {/* BOTTOM NAV (mobile) — no admin button */}
-      {!isAdmin && (
-        <nav className="bottom-nav" aria-label="Navegação principal">
-          <button
-            className={view === "home" ? "is-active" : ""}
-            onClick={goHome}
-            aria-label="Início"
-          >
-            <Icon name="home" size={22} />
-            <span className="label">Início</span>
-          </button>
-          <button
-            className={view === "menu" ? "is-active" : ""}
-            onClick={goMenu}
-            aria-label="Cardápio"
-          >
-            <Icon name="cookie" size={22} />
-            <span className="label">Cardápio</span>
-          </button>
-          <a
-            className="wa-link"
-            href={`https://wa.me/${shop.phone}?text=${encodeURIComponent("Olá! Vim pelo site e gostaria de fazer um pedido.")}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label="WhatsApp"
-          >
-            <Icon name="whatsapp" size={22} />
-            <span className="label">WhatsApp</span>
-          </a>
-          <button
-            onClick={() => setCartOpen(true)}
-            aria-label="Carrinho"
-            style={{ position: "relative" }}
-            data-cart-target
-          >
-            <Icon name="shopping-bag" size={22} />
-            <span className="label">Carrinho</span>
-            {totalQty > 0 && <span className="nav-badge">{totalQty}</span>}
-          </button>
-        </nav>
-      )}
-
-      {/* Admin bottom bar */}
-      {isAdmin && (
-        <nav className="bottom-nav" aria-label="Sair">
-          <button
-            className="is-active"
-            onClick={exitAdmin}
-          >
-            <Icon name="log-out" size={22} />
-            <span className="label">Voltar ao site</span>
-          </button>
-        </nav>
-      )}
-
-      <CartSheet
-        open={cartOpen}
-        onClose={() => setCartOpen(false)}
-        cart={{ items: cartItems }}
-        addToCart={addToCart}
-        removeFromCart={removeFromCart}
-        setQty={setQty}
-        clearCart={clearCart}
-      />
-
-      <ToastHost />
+    <div className={`qty ${size === "lg" ? "qty-lg" : ""} ${inverse ? "qty-inverse" : ""}`}>
+      <button onClick={dec} aria-label="Diminuir">
+        <Icon name="minus" size={size === "lg" ? 16 : 14} />
+      </button>
+      <span className="v">{value}</span>
+      <button onClick={inc} aria-label="Aumentar">
+        <Icon name="plus" size={size === "lg" ? 16 : 14} />
+      </button>
     </div>
-    </SiteContext.Provider>
   );
 }
 
-const root = ReactDOM.createRoot(document.getElementById("root"));
-root.render(<App />);
+// ---------- Price ----------
+function Price({ value, size = "md" }) {
+  const { v } = splitBRL(value);
+  return (
+    <span className="price-value" style={size === "lg" ? { fontSize: 32 } : undefined}>
+      <span className="c">R$</span>{v}
+    </span>
+  );
+}
+
+// ---------- Toast (singleton via custom event) ----------
+function ToastHost() {
+  const [msg, setMsg] = useState(null);
+  const timer = useRef();
+  useEffect(() => {
+    const onToast = (e) => {
+      setMsg(e.detail);
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => setMsg(null), 2400);
+    };
+    window.addEventListener("toast", onToast);
+    return () => window.removeEventListener("toast", onToast);
+  }, []);
+  return (
+    <div className={`toast ${msg ? "is-show" : ""}`} role="status" aria-live="polite">
+      <span className="dot">
+        <Icon name="check" size={14} stroke={3} />
+      </span>
+      <span>{msg || ""}</span>
+    </div>
+  );
+}
+const toast = (m) => window.dispatchEvent(new CustomEvent("toast", { detail: m }));
+
+// ---------- Image with graceful fallback ----------
+function SmartImg({ src, alt, className }) {
+  const [err, setErr] = useState(false);
+  if (err || !src) {
+    return (
+      <div className="admin-empty-image" style={{ width: "100%", height: "100%" }}>
+        <Icon name="image" size={28} />
+      </div>
+    );
+  }
+  return (
+    <img
+      src={src}
+      alt={alt || ""}
+      loading="lazy"
+      onError={() => setErr(true)}
+      className={className}
+    />
+  );
+}
+
+// ---------- Parallax band ----------
+function ParallaxBand({ image, eyebrow, title, body }) {
+  const bgRef = useRef(null);
+  useEffect(() => {
+    let raf = null;
+    const onScroll = () => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        const el = bgRef.current;
+        if (!el) { raf = null; return; }
+        const rect = el.parentElement.getBoundingClientRect();
+        const vh = window.innerHeight;
+        // Move bg slowly relative to scroll position of section
+        const progress = (rect.top - vh) / (rect.height + vh);
+        const offset = -progress * 80; // -80..0 px range roughly
+        el.style.transform = `translate3d(0, ${offset.toFixed(1)}px, 0)`;
+        raf = null;
+      });
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    onScroll();
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+  return (
+    <section className="parallax">
+      <div
+        ref={bgRef}
+        className="parallax-bg"
+        style={{ backgroundImage: `url(${image})` }}
+      />
+      <div className="parallax-content fade-up">
+        <div className="eyebrow">{eyebrow}</div>
+        <h2 dangerouslySetInnerHTML={{ __html: title }} />
+        <p>{body}</p>
+      </div>
+    </section>
+  );
+}
+
+// ---------- Confirm dialog (lightweight) ----------
+function ConfirmDialog({ open, title, body, confirmLabel = "Confirmar", onConfirm, onCancel, danger }) {
+  return (
+    <div className={`modal-overlay ${open ? "is-open" : ""}`} onClick={onCancel}>
+      <div className="modal" style={{ maxWidth: 420 }} onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <h3>{title}</h3>
+        </div>
+        <div className="modal-body">
+          <p style={{ margin: 0, color: "var(--chocolate-700)", fontSize: 15, lineHeight: 1.55 }}>
+            {body}
+          </p>
+        </div>
+        <div className="modal-foot">
+          <button className="btn btn-ghost" onClick={onCancel}>Cancelar</button>
+          <button
+            className="btn"
+            style={
+              danger
+                ? { background: "var(--berry)", color: "white" }
+                : { background: "var(--chocolate-900)", color: "var(--gold-soft)" }
+            }
+            onClick={onConfirm}
+          >
+            {confirmLabel}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------- Body scroll lock ----------
+function useBodyLock(active) {
+  useEffect(() => {
+    if (!active) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = prev; };
+  }, [active]);
+}
+
+// ---------- Scroll reveal ----------
+function useReveal() {
+  useEffect(() => {
+    if (typeof IntersectionObserver === "undefined") return;
+    const els = document.querySelectorAll(".reveal, .reveal-scale");
+    if (!els.length) return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((e) => {
+          if (e.isIntersecting) {
+            e.target.classList.add("is-in");
+            io.unobserve(e.target);
+          }
+        });
+      },
+      { threshold: 0.12, rootMargin: "0px 0px -40px 0px" }
+    );
+    els.forEach((el) => io.observe(el));
+    return () => io.disconnect();
+  });
+}
+
+// ---------- Count up number ----------
+function CountUp({ end, duration = 1400, prefix = "", suffix = "", decimals = 0, trigger }) {
+  const [val, setVal] = useState(0);
+  const ref = useRef(null);
+  const [started, setStarted] = useState(false);
+
+  useEffect(() => {
+    if (!ref.current) return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries[0].isIntersecting) { setStarted(true); io.disconnect(); }
+      },
+      { threshold: 0.5 }
+    );
+    io.observe(ref.current);
+    return () => io.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!started && !trigger) return;
+    let raf;
+    const start = performance.now();
+    const animate = (now) => {
+      const t = Math.min(1, (now - start) / duration);
+      // easeOutCubic
+      const eased = 1 - Math.pow(1 - t, 3);
+      setVal(end * eased);
+      if (t < 1) raf = requestAnimationFrame(animate);
+    };
+    raf = requestAnimationFrame(animate);
+    return () => cancelAnimationFrame(raf);
+  }, [started, trigger, end, duration]);
+
+  const display = decimals > 0
+    ? val.toFixed(decimals).replace(".", ",")
+    : Math.round(val).toLocaleString("pt-BR");
+
+  return <span ref={ref}>{prefix}{display}{suffix}</span>;
+}
+
+// ---------- Marquee ----------
+function Marquee({ items }) {
+  const repeated = [...items, ...items, ...items];
+  return (
+    <div className="marquee" aria-hidden="true">
+      <div className="marquee-track">
+        {repeated.map((it, i) => (
+          <span className="marquee-item" key={i}>
+            <span>{it}</span>
+            <span className="sep" />
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ---------- Whisk decorative SVG (inspired by logo) ----------
+function WhiskDeco({ size = 80, color = "currentColor", className = "", style }) {
+  return (
+    <svg
+      width={size} height={size} viewBox="0 0 100 100"
+      fill="none" stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"
+      className={className} style={style}
+      aria-hidden="true"
+    >
+      <path d="M50 18 L50 56" />
+      <ellipse cx="50" cy="70" rx="14" ry="18" />
+      <path d="M50 52 Q40 60 40 70 Q40 80 50 86" />
+      <path d="M50 52 Q60 60 60 70 Q60 80 50 86" />
+      <path d="M50 52 Q44 62 46 72 Q48 82 50 86" />
+      <path d="M50 52 Q56 62 54 72 Q52 82 50 86" />
+      <path d="M44 20 Q56 20 56 14" />
+    </svg>
+  );
+}
+
+// ---------- Heart deco ----------
+function HeartDeco({ size = 16, color = "currentColor", style }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" style={style}>
+      <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>
+    </svg>
+  );
+}
+
+// ---------- Fly-to-cart visual ----------
+function flyToCart(sourceEl, imgSrc) {
+  const target = document.querySelector('[data-cart-target]');
+  if (!sourceEl || !target) return;
+  const sRect = sourceEl.getBoundingClientRect();
+  const tRect = target.getBoundingClientRect();
+
+  const ghost = document.createElement('div');
+  ghost.className = 'fly-ghost';
+  ghost.style.left = sRect.left + 'px';
+  ghost.style.top = sRect.top + 'px';
+  ghost.style.width = sRect.width + 'px';
+  ghost.style.height = sRect.height + 'px';
+  ghost.style.opacity = '1';
+  const img = document.createElement('img');
+  img.src = imgSrc || '';
+  img.onerror = () => { img.style.background = 'var(--blush)'; };
+  ghost.appendChild(img);
+  document.body.appendChild(ghost);
+
+  // Force reflow then animate
+  requestAnimationFrame(() => {
+    const tx = tRect.left + tRect.width/2 - (sRect.left + sRect.width/2);
+    const ty = tRect.top + tRect.height/2 - (sRect.top + sRect.height/2);
+    ghost.style.transform = `translate(${tx}px, ${ty}px) scale(0.15) rotate(20deg)`;
+    ghost.style.opacity = '0';
+  });
+  setTimeout(() => {
+    ghost.remove();
+    // bump badge
+    document.querySelectorAll('.cart-badge, .nav-badge').forEach((b) => {
+      b.classList.remove('is-bump');
+      void b.offsetWidth;
+      b.classList.add('is-bump');
+    });
+  }, 720);
+}
+
+// ---------- Confetti ----------
+function fireConfetti(count = 28) {
+  const host = document.createElement('div');
+  host.className = 'confetti';
+  document.body.appendChild(host);
+  const colors = ['#C8A24B', '#E8B5BE', '#CFE3D4', '#F8D9B6', '#E0D4EC', '#B85C5C'];
+  for (let i = 0; i < count; i++) {
+    const s = document.createElement('span');
+    s.style.left = Math.random() * 100 + '%';
+    s.style.background = colors[i % colors.length];
+    s.style.animationDelay = (Math.random() * 0.6) + 's';
+    s.style.animationDuration = (1.8 + Math.random() * 1.6) + 's';
+    s.style.transform = `rotate(${Math.random() * 360}deg)`;
+    host.appendChild(s);
+  }
+  setTimeout(() => host.remove(), 3200);
+}
+
+// ---------- Site context ----------
+const SiteContext = React.createContext({ shop: {}, images: {} });
+const useSite = () => React.useContext(SiteContext);
+
+Object.assign(window, {
+  Quantity,
+  Price,
+  ToastHost,
+  toast,
+  SmartImg,
+  ParallaxBand,
+  ConfirmDialog,
+  useBodyLock,
+  useReveal,
+  CountUp,
+  Marquee,
+  WhiskDeco,
+  HeartDeco,
+  flyToCart,
+  fireConfetti,
+  SiteContext,
+  useSite,
+});
